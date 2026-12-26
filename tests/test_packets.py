@@ -6,6 +6,15 @@ import main
 import nl_forms
 
 class Filler(unittest.TestCase):
+    def test_transferable_skills_are_grounded(self):
+        job={"title":"Housekeeper", "company":"Lodge"}
+        self.assertEqual(nl_forms.fit_answer({},job),"")
+        p={"applicant":{"first_name":"Example"},"resume":{"skills":["Painting"]}}
+        packet=main.render(job,p)
+        self.assertIn("protect finished surfaces",packet["letter"])
+        self.assertIn("guest rooms",packet["copy"]["How my experience fits this job"])
+        self.assertNotIn("drywall",nl_forms.fit_answer(p,{"title":"Maintenance"}))
+
     def test_auth_and_packet(self):
         with patch.dict(os.environ, NL_FILL_TOKEN="test-fill", WORKER_TOKEN="test-owner"):
             c = TestClient(main.app)

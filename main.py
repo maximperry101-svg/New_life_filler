@@ -86,6 +86,9 @@ def render(job, p):
         if status == "matched":
             copy[label] = value
     copy["Position"] = job["title"]
+    fit = forms.fit_answer(p, job)
+    if fit:
+        copy["How my experience fits this job"] = fit
     for e in (p.get("resume") or {}).get("employment_history", []):
         if e.get("employer") in (p.get("resume") or {}).get("excluded_employers", []):
             continue

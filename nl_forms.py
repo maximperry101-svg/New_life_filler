@@ -93,20 +93,48 @@ def build_resume_text(profile, job):
     return "\n".join(lines)
 
 
+def fit_answer(profile, job):
+    """Use only existing experience and describe how it would transfer."""
+    resume = profile.get("resume") or {}
+    evidence = " ".join([resume.get("professional_summary") or "",
+                         *resume.get("skills", []),
+                         *(e.get("position","") for e in resume.get("employment_history", []))]).lower()
+    role = str(job.get("title") or "").lower()
+    if not re.search(r"paint(?:ing|er)", evidence):
+        return ""
+    if re.search(r"housekeep|custodi|porter|cleaning|janitor", role):
+        return ("Painting has taught me to protect finished surfaces, check the details of a room and leave "
+                "it ready for the next person. I would bring that same care to cleaning guest rooms and "
+                "shared spaces, following your procedures and reporting any damage I notice.")
+    if re.search(r"guest|front desk|dining|barista|hostess|attendant", role):
+        return ("On painting jobs, I have to plan the next steps while keeping work areas clean and usable. "
+                "I would bring that attention to detail to each shift, keep supplies organized and "
+                "learn your service standards so guests get consistent help.")
+    if re.search(r"maintenance|facilities|grounds|building|turn|make.ready",role):
+        if "drywall" in evidence:
+            return ("My painting and drywall repair experience would be useful for room turns and routine "
+                    "repairs. I can assess surface damage, plan the work in order and check the finish "
+                    "before a space goes back into use.")
+    if re.search(r"estimat|coordinat|dispatch|support", role):
+        if re.search(r"lead|supervis|coordinat",evidence):
+            return ("Leading painting work has taught me to break a job into steps, communicate changes and "
+                    "keep track of what still needs attention. I would use those habits to keep requests "
+                    "organized and make handoffs clear while I learn your systems.")
+    return ""
+
+
 def build_cover_letter(profile, job):
     ft = _live_test(profile, job.get("company"))
     r = profile.get("resume") or {}
     a = profile.get("applicant") or {}
-    body = (ft.get("motivation") or r.get("professional_summary") or "").strip()
-    role = str(job.get("title") or "").lower()
-    if not ft.get("additional_qualifications") and body:
-        focus = ("maintenance and repair priorities" if re.search(r"maintenance|facilities|grounds", role)
-                 else "how the team coordinates shifts and supports guests" if re.search(r"guest|hospitality|lodge|housekeep", role)
-                 else "the training process and day-to-day responsibilities")
-        ft = {"additional_qualifications": "I would welcome a conversation about " + focus + " and how I could contribute to your team."}
-    return "Dear Hiring Team,\n\nI am applying for the %s position at %s.\n\n%s\n\n%s\n\nSincerely,\n%s %s" % (
-        job.get("title", ""), job.get("company", ""), body, (ft.get("additional_qualifications") or "").strip(),
-        a.get("first_name", ""), a.get("last_name", ""))
+    body = (ft.get("motivation") or fit_answer(profile, job) or r.get("professional_summary") or "").strip()
+    title, company = job.get("title", ""), job.get("company", "")
+    place = " in " + job["location"] if job.get("location") and len(job["location"])<60 else ""
+    name = " ".join(filter(None,[a.get("first_name"),a.get("last_name")]))
+    close = (ft.get("additional_qualifications") or
+             "I would welcome a conversation about the schedule, start date and what you need from a new team member. Thank you for your time.")
+    return "\n\n".join(["Dear Hiring Team,", "I am applying for the %s position at %s%s." % (title,company,place),
+                         body, close, "Sincerely,\n"+name])
 
 
 def qc_check(profile, job, resume_text, answers):
