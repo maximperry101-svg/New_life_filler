@@ -1,0 +1,131 @@
+"""Offline résumé and answer tools adapted from the New Life command center."""
+import re
+
+SENSITIVE = re.compile(r"\b(ssn|social security|disabilit\w*|veteran|military|identity|gender|sex\b|race|ethnic\w*|criminal|felony|convict\w*|"
+                       r"arrest|background check|citizen|authorized to work|work authorization|legally authorized|sponsor|visa|"
+                       r"pronoun|lgbt|religio|drug|salary history|date of birth|birth ?date|dob|marital|signature)\b", re.I)
+def _a(p, k):
+    return (p.get("applicant") or {}).get(k)
+
+
+def _live_test(p, company):
+    flt = p.get("first_live_test") or {}
+    if company and flt.get("employer") and flt["employer"].lower() in company.lower():
+        return flt
+    return {}
+
+
+def build_answers(profile, job):
+    """Map normalized question regexes -> truthful profile-backed values (None => owner input needed)."""
+    p = profile
+    ft = _live_test(p, job.get("company"))
+    full = " ".join(x for x in (_a(p, "first_name"), _a(p, "last_name")) if x)
+    summary = (p.get("resume") or {}).get("professional_summary", "").strip()
+    motivation = (ft.get("motivation") or "").strip() or summary
+    extra = (ft.get("additional_qualifications") or "").strip() or summary
+    return [
+        (r"first name|given name", _a(p, "first_name")),
+        (r"last name|surname|family name", _a(p, "last_name")),
+        (r"preferred name|nickname", _a(p, "preferred_name")),
+        (r"full name|^name$|your name", full or None),
+        (r"e-?mail", _a(p, "email")),
+        (r"phone|mobile|telephone|cell", _a(p, "phone")),
+        (r"\bcity\b|current location|town", _a(p, "current_city")),
+        (r"\bstate\b|province", _a(p, "current_state")),
+        (r"country", _a(p, "country")),
+        (r"street|address|zip|postal", None),
+        (r"reference", None),
+        (r"employment dates|start date.*previous|dates of employment", None),
+        (r"desired (pay|salary)|salary expectation|expected (pay|salary)|pay (rate|expectation)", None),
+        (r"driver|licen[cs]e", "Yes" if (_a(p, "drivers_license") or "").lower() == "valid" else None),
+        (r"relocat", "Yes" if _a(p, "relocation") else None),
+        (r"education|highest level|degree|school", _a(p, "education")),
+        (r"housing", "Yes" if ft.get("employee_housing_required") else None),
+        (r"roommate", ft.get("roommate_preference")),
+        (r"shift", ft.get("shift_preference")),
+        (r"referr|how did you hear|source", ft.get("referral_source")),
+        (r"position|role|job title|department", ft.get("preferred_position")),
+        (r"employment type|full[- ]time|year[- ]round|seasonal", ft.get("employment_type")),
+        (r"availab|start date|when can you start", "Immediately" if (_a(p, "availability") or "") == "immediate" else None),
+        (r"weekend", "Yes" if _a(p, "weekends") == "available" else None),
+        (r"overtime", "Yes" if _a(p, "overtime") == "available" else None),
+        (r"years.*experience|experience.*years", None),
+        (r"why|motivation|interest|cover letter|about yourself|tell us", motivation or None),
+        (r"qualification|additional (info|information)|comments|anything else|skills|experience", extra or None),
+    ]
+
+
+def match_field(label, answers):
+    """Return (status, value): status in matched | sensitive | unknown."""
+    text = (label or "").strip().lower()
+    if not text:
+        return "unknown", None
+    if SENSITIVE.search(text):
+        return "sensitive", None
+    if re.search(r"reference|supervisor|former|previous|emergency contact|license number|school name", text):
+        return "unknown", None
+    for pattern, value in answers:
+        if re.search(pattern, text):
+            return ("matched", str(value)) if value not in (None, "") else ("unknown", None)
+    return "unknown", None
+
+
+def build_resume_text(profile, job):
+    """Reorders/emphasizes skills for the job; never changes facts, dates, or adds qualifications."""
+    r = profile.get("resume") or {}
+    a = profile.get("applicant") or {}
+    excluded = {e.lower() for e in r.get("excluded_employers", [])}
+    text = ((job.get("title") or "") + " " + (job.get("description") or "")).lower()
+    skills = list(r.get("skills", []))
+    skills.sort(key=lambda s: 0 if any(w in text for w in s.lower().split() if len(w) > 3) else 1)
+    lines = [" ".join(x for x in (a.get("first_name"), a.get("last_name")) if x), r.get("headline", ""),
+             " | ".join(x for x in (a.get("email"), a.get("phone"), ", ".join(y for y in (a.get("current_city"), a.get("current_state")) if y)) if x),
+             "", "SUMMARY", (r.get("professional_summary") or "").strip(), "", "SKILLS", ", ".join(skills), "", "EXPERIENCE"]
+    for e in r.get("employment_history", []):
+        if (e.get("employer") or "").lower() in excluded:
+            continue
+        lines.append(" · ".join(str(v) for v in (e.get("position"), e.get("employer"), e.get("location"), e.get("approximate_duration") or e.get("duration")) if v))
+        lines += ["  - " + x for x in e.get("responsibilities", [])]
+        if e.get("certification"):
+            lines.append("  - " + e["certification"])
+    if a.get("education"):
+        lines += ["", "EDUCATION", str(a["education"])]
+    return "\n".join(lines)
+
+
+def build_cover_letter(profile, job):
+    ft = _live_test(profile, job.get("company"))
+    r = profile.get("resume") or {}
+    a = profile.get("applicant") or {}
+    body = (ft.get("motivation") or r.get("professional_summary") or "").strip()
+    role = str(job.get("title") or "").lower()
+    if not ft.get("additional_qualifications") and body:
+        focus = ("maintenance and repair priorities" if re.search(r"maintenance|facilities|grounds", role)
+                 else "how the team coordinates shifts and supports guests" if re.search(r"guest|hospitality|lodge|housekeep", role)
+                 else "the training process and day-to-day responsibilities")
+        ft = {"additional_qualifications": "I would welcome a conversation about " + focus + " and how I could contribute to your team."}
+    return "Dear Hiring Team,\n\nI am applying for the %s position at %s.\n\n%s\n\n%s\n\nSincerely,\n%s %s" % (
+        job.get("title", ""), job.get("company", ""), body, (ft.get("additional_qualifications") or "").strip(),
+        a.get("first_name", ""), a.get("last_name", ""))
+
+
+def qc_check(profile, job, resume_text, answers):
+    """Return list of problems; empty list means ready for owner review."""
+    problems = []
+    r = profile.get("resume") or {}
+    for e in r.get("excluded_employers", []):
+        if e.lower() in resume_text.lower():
+            problems.append("Excluded employer present in resume: " + e)
+    allowed = {(e.get("employer") or "").lower() for e in r.get("employment_history", [])}
+    for line in resume_text.splitlines():
+        m = re.match(r"^\S.* - (.+?), .+ \(.*\)$", line)
+        if m and m.group(1).lower() not in allowed:
+            problems.append("Unrecognized employer in resume: " + m.group(1))
+    if re.search(r"\b(19|20)\d\d\b", " ".join(l for l in resume_text.splitlines() if " - " in l and "(" in l)):
+        problems.append("Resume contains an employment year not present in the profile")
+    for a in answers:
+        if a.get("status") == "matched" and SENSITIVE.search(a.get("label", "")):
+            problems.append("Sensitive field auto-filled: " + a["label"])
+    if "salary_period" in job and job.get("tier") == "reject":
+        problems.append("Opportunity below score threshold")
+    return problems

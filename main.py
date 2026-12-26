@@ -1,49 +1,131 @@
+"""Application preparation only. No requests to an employer are made here."""
+import hmac
+import json
+import os
 
-import os, json, hashlib
-from datetime import date
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-app = FastAPI(title="Build 4 - Writer + Tracker (AI capped + cached)")
-PROFILE = json.loads(os.environ.get("PROFILE_JSON", "{}"))
-AI_DAILY_CAP = int(os.environ.get("AI_DAILY_CAP", "10"))
-_cache, _calls = {}, {"day": str(date.today()), "count": 0}
-_applications = []
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
 
-class LetterRequest(BaseModel):
-    title: str; company: str; location: str = ""
+import nl_forms as forms
 
-def template_letter(job):
-    name = PROFILE.get("legalName", "Applicant")
-    return (f"Dear Hiring Team,\n\nI am applying for the {job.title} position at {job.company}"
-            f"{' in ' + job.location if job.location else ''}. "
-            f"{PROFILE.get('summary','')}\n\nI am available to start immediately and willing to "
-            f"relocate anywhere in the United States. Employer-provided housing is strongly "
-            f"preferred, and I welcome paid training.\n\nThank you for your consideration.\n\n"
-            f"Sincerely,\n{name}\n{PROFILE.get('phone','')}\n{PROFILE.get('email','')}")
+app = FastAPI(title="New Life Filler", docs_url=None, redoc_url=None)
+FINDER = "https://new-life-finder-production.up.railway.app/"
+LEGACY = json.loads(os.getenv("PROFILE_JSON") or "{}")
+SEED = json.loads(os.getenv("NL_PROFILE_JSON") or "{}")
+
+
+def check(secret, candidate):
+    return bool(secret and candidate) and hmac.compare_digest(secret.encode(), candidate.encode())
+
+
+def service(authorization: str = Header("")):
+    if not authorization.startswith("Bearer ") or not check(os.getenv("NL_FILL_TOKEN"), authorization[7:]):
+        raise HTTPException(401, "Private service")
+
+
+def owner(authorization: str = Header("")):
+    if not authorization.startswith("Bearer ") or not check(os.getenv("WORKER_TOKEN"), authorization[7:]):
+        raise HTTPException(401, "Owner sign-in required")
+
+
+@app.middleware("http")
+async def private(request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.get("/")
+def home():
+    return RedirectResponse(FINDER)
+
 
 @app.get("/health")
 def health():
-    return {"ok": True, "profile_loaded": bool(PROFILE),
-            "ai_calls_today": _calls["count"], "ai_daily_cap": AI_DAILY_CAP}
+    return {"ok": True, "version": 2, "profile_loaded": bool(SEED or LEGACY),
+            "bridge": bool(os.getenv("NL_FILL_TOKEN")), "ai_calls_today": 0, "ai_daily_cap": 0}
 
-@app.post("/letter")
+
+def profile():
+    # Prefer the complete saved profile. Retain support for Build 4's flat JSON.
+    if SEED.get("applicant"):
+        return SEED
+    if LEGACY.get("applicant"):
+        return LEGACY
+    contact = LEGACY.get("profile") or LEGACY
+    name = str(contact.get("legalName") or contact.get("legal_name") or "").partition(" ")
+    return {"applicant": {"first_name": contact.get("first_name", name[0]),
+                          "last_name": contact.get("last_name", name[2]),
+                          "phone": contact.get("phone"), "email": contact.get("email")},
+            "resume": {"professional_summary": LEGACY.get("professional_summary") or LEGACY.get("summary", ""),
+                       "skills": LEGACY.get("professional_skills", []),
+                       "employment_history": LEGACY.get("employment_history", [])}}
+
+
+class LetterRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    company: str = Field(min_length=1, max_length=300)
+    location: str = Field(default="", max_length=300)
+    description: str = Field(default="", max_length=16000)
+
+
+class PacketRequest(LetterRequest):
+    profile: dict | None = None
+
+
+def render(job, p):
+    a = p.get("applicant") or {}
+    resume = forms.build_resume_text(p, job)
+    letter = forms.build_cover_letter(p, job)
+    answers = forms.build_answers(p, job)
+    copy = {}
+    for label in ("First name", "Last name", "Email", "Phone", "City", "State", "Education"):
+        status, value = forms.match_field(label, answers)
+        if status == "matched":
+            copy[label] = value
+    copy["Position"] = job["title"]
+    for e in (p.get("resume") or {}).get("employment_history", []):
+        if e.get("employer") in (p.get("resume") or {}).get("excluded_employers", []):
+            continue
+        if e.get("employer"):
+            copy[e["employer"]] = "\n".join(str(x) for x in [
+                e.get("position"), e.get("duration") or e.get("approximate_duration"),
+                *e.get("responsibilities", [])] if x)
+    for key, value in (p.get("resume") or {}).get("answers", {}).items():
+        if value and not forms.SENSITIVE.search(key):
+            copy[key.replace("_", " ").capitalize()] = str(value)
+    missing = [k.replace("_"," ") for k in ("first_name","last_name","phone","email") if not a.get(k)]
+    if not (p.get("resume") or {}).get("employment_history"):
+        missing.append("work history")
+    return {"letter": letter, "resume": resume, "copy": copy,
+            "review": missing + forms.qc_check(p, job, resume, []) +
+                      ["Confirm exact dates, references, address and screening questions yourself."],
+            "status": "draft", "ai_calls_used": 0}
+
+
+@app.post("/internal/packet", dependencies=[Depends(service)])
+def packet(body: PacketRequest):
+    return render(body.model_dump(exclude={"profile"}), body.profile or profile())
+
+
+@app.get("/internal/profile", dependencies=[Depends(service)])
+def seed():
+    return profile()
+
+
+@app.post("/internal/check", dependencies=[Depends(service)])
+def check_owner(body: dict):
+    return {"ok": check(os.getenv("WORKER_TOKEN"), str(body.get("code") or ""))}
+
+
+@app.post("/letter", dependencies=[Depends(owner)])
 def letter(job: LetterRequest):
-    key = hashlib.sha256(f"{job.title}|{job.company}".lower().encode()).hexdigest()
-    if key in _cache:
-        return {"letter": _cache[key], "source": "cache", "ai_calls_used": 0}
-    # Template first: free. AI customization is optional and capped.
-    text = template_letter(job)
-    _cache[key] = text
-    return {"letter": text, "source": "template", "ai_calls_used": 0,
-            "note": "AI polish only on owner request, capped by AI_DAILY_CAP."}
+    return render(job.model_dump(), profile())
 
-class Application(BaseModel):
-    title: str; company: str; url: str = ""; status: str = "draft"
 
-@app.post("/track")
-def track(a: Application):
-    _applications.append({**a.dict(), "date": str(date.today())})
-    return {"tracked": len(_applications), "application": _applications[-1]}
-
-@app.get("/track")
-def list_tracked(): return {"applications": _applications}
+@app.api_route("/track", methods=["GET", "POST"], dependencies=[Depends(owner)])
+def track():
+    # Build 4's process-local list was cleared on each restart. Do not silently log to it.
+    return {"board": FINDER, "stored": False, "action": "Track applications on the signed-in New Life board."}
