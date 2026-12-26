@@ -71,3 +71,27 @@ class Forms(unittest.TestCase):
             self.assertNotIn(term,packet["letter"])
             self.assertEqual(packet["status"],"draft")
             self.assertEqual(packet["ai_calls_used"],0)
+
+class QuestionHelper(unittest.TestCase):
+    def test_matches_only_single_clear_fields(self):
+        profile = {'applicant': {'first_name': 'Example', 'last_name': 'Candidate', 'email': 'example@example.org',
+                                  'drivers_license': 'valid', 'relocation': 'no', 'weekends': 'available', 'overtime': 'available'}}
+        job = {'title': 'Painter', 'company': 'Example'}
+        for question,value in [('First name *','Example'), ('Full name','Example Candidate'),
+                               ('Email address','example@example.org'), ('Valid driver’s license?','Yes'),
+                               ('Are you available to work overtime?', 'Yes'), ('Position applied for','Painter')]:
+            self.assertEqual(nl_forms.answer_question(profile,job,question),{'status':'matched','value':value})
+        for question in ('Date of birth', 'Are you 18 years old?', 'Felony convictions?', 'Work authorization'):
+            self.assertEqual(nl_forms.answer_question(profile,job,question),{'status':'sensitive','value':None})
+        for question in ('First name and last name', 'Are you willing to relocate?', 'When can you relocate?',
+                         'Phone number of previous supervisor', 'What is your desired compensation?', 'License number',
+                         'Can you start on January 1?', 'What is your legal address?'):
+            self.assertEqual(nl_forms.answer_question(profile,job,question),{'status':'unknown','value':None})
+
+    @patch.dict(os.environ, NL_FILL_TOKEN='test-fill')
+    def test_private_endpoint(self):
+        c=TestClient(main.app)
+        data={'title':'Painter','company':'Camp','question':'First name','profile':{'applicant':{'first_name':'Test'}}}
+        self.assertEqual(c.post('/internal/answer',json=data).status_code,401)
+        self.assertEqual(c.post('/internal/answer',json=data,headers={'Authorization':'Bearer test-fill'}).json(),
+                         {'status':'matched','value':'Test'})

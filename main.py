@@ -76,6 +76,10 @@ class PacketRequest(LetterRequest):
     profile: dict | None = None
 
 
+class AnswerRequest(PacketRequest):
+    question: str = Field(min_length=1, max_length=500)
+
+
 def render(job, p):
     a = p.get("applicant") or {}
     resume = forms.build_resume_text(p, job)
@@ -117,6 +121,12 @@ def render(job, p):
 @app.post("/internal/packet", dependencies=[Depends(service)])
 def packet(body: PacketRequest):
     return render(body.model_dump(exclude={"profile"}), body.profile or profile())
+
+
+@app.post("/internal/answer", dependencies=[Depends(service)])
+def answer(body: AnswerRequest):
+    return forms.answer_question(body.profile or profile(),
+        body.model_dump(exclude={"profile", "question"}), body.question)
 
 
 @app.get("/internal/profile", dependencies=[Depends(service)])
