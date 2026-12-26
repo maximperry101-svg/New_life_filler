@@ -1,4 +1,5 @@
 """Offline résumé and answer tools adapted from the New Life command center."""
+import os
 import re
 
 SENSITIVE = re.compile(r"\b(ssn|social security|disabilit\w*|veteran|military|identity|gender|sex\b|race|ethnic\w*|criminal|felony|convict\w*|"
@@ -6,6 +7,13 @@ SENSITIVE = re.compile(r"\b(ssn|social security|disabilit\w*|veteran|military|id
                        r"pronoun|lgbt|religio|drug|salary history|date of birth|birth ?date|dob|marital|signature)\b", re.I)
 def _a(p, k):
     return (p.get("applicant") or {}).get(k)
+
+
+def transport_line(profile):
+    """Only use the owner's explicit statement from private storage."""
+    line=_a(profile,"transport_line")
+    if line is None: line=os.getenv("NL_TRANSPORT_LINE","")
+    return " ".join(str(line).split())[:200]
 
 
 def _live_test(p, company):
@@ -37,7 +45,9 @@ def build_answers(profile, job):
         (r"reference", None),
         (r"employment dates|start date.*previous|dates of employment", None),
         (r"desired (pay|salary)|salary expectation|expected (pay|salary)|pay (rate|expectation)", None),
-        (r"driver|licen[cs]e", "Yes" if (_a(p, "drivers_license") or "").lower() == "valid" else None),
+        (r"cdl|commercial driver|driving record|insurance|license (class|number|state)|real id|endorsement", None),
+        (r"transportation|own vehicle|travel availability", transport_line(profile) or None),
+        (r"valid driver|driver.s licen[cs]e", "Yes" if (_a(p, "drivers_license") or "").lower() == "valid" else None),
         (r"relocat", "Yes" if _a(p, "relocation") else None),
         (r"education|highest level|degree|school", _a(p, "education")),
         (r"housing", "Yes" if ft.get("employee_housing_required") else None),
@@ -81,6 +91,7 @@ def build_resume_text(profile, job):
     lines = [" ".join(x for x in (a.get("first_name"), a.get("last_name")) if x), r.get("headline", ""),
              " | ".join(x for x in (a.get("email"), a.get("phone"), ", ".join(y for y in (a.get("current_city"), a.get("current_state")) if y)) if x),
              "", "SUMMARY", (r.get("professional_summary") or "").strip(), "", "SKILLS", ", ".join(skills), "", "EXPERIENCE"]
+    if transport_line(profile):lines.insert(1,transport_line(profile))
     for e in r.get("employment_history", []):
         if (e.get("employer") or "").lower() in excluded:
             continue
@@ -102,6 +113,23 @@ def fit_answer(profile, job):
     role = str(job.get("title") or "").lower()
     if not re.search(r"paint(?:ing|er)", evidence):
         return ""
+    if re.search(r"liner installer|travel.*(?:crew|laborer|installer|carpenter)|fixture install|merchandis", role):
+        return ("On painting jobs, the quality of the finish depends on how well the surface is prepared. "
+                "I check the work area, organize materials and look for defects before the next step. "
+                "I would bring those habits to your traveling crew and learn your installation methods from the crew lead.")
+    if re.search(r"stock(?:er|ing)|inventory|retail sales worker",role) and re.search(r"warehouse|inventory|material handling",evidence):
+        return ("My warehouse work taught me to handle materials carefully and keep stock organized. "
+                "On jobsites I also plan what supplies are needed next. I would use both skills to "
+                "keep shelves stocked, flag shortages and leave aisles ready for customers.")
+    if "hat maker" in role:
+        return ("Detailed finish work has trained me to notice small differences in shape, color and texture. "
+                "I would enjoy learning hat shaping from an experienced maker and helping customers choose a fit and finish.")
+    if "sledding" in role:
+        return ("I can help with property upkeep, basic repairs and outdoor work. I am new to mushing "
+                "and would follow your training closely for dog care, guest safety and trail routines.")
+    if "guest services" in role and "customer" in evidence:
+        return ("I have worked directly with customers on renovation projects and checked finished rooms before handoff. "
+                "I would bring that attention to guest requests, help with room turnovers and learn your reservation system.")
     if re.search(r"housekeep|custodi|porter|cleaning|janitor", role):
         return ("Painting has taught me to protect finished surfaces, check the details of a room and leave "
                 "it ready for the next person. I would bring that same care to cleaning guest rooms and "
@@ -133,8 +161,9 @@ def build_cover_letter(profile, job):
     name = " ".join(filter(None,[a.get("first_name"),a.get("last_name")]))
     close = (ft.get("additional_qualifications") or
              "I would welcome a conversation about the schedule, start date and what you need from a new team member. Thank you for your time.")
-    return "\n\n".join(["Dear Hiring Team,", "I am applying for the %s position at %s%s." % (title,company,place),
-                         body, close, "Sincerely,\n"+name])
+    intro=transport_line(profile) if not job.get("remote") else ""
+    return "\n\n".join(x for x in [intro,"Dear Hiring Team,", "I am applying for the %s position at %s%s." % (title,company,place),
+                         body, close, "Sincerely,\n"+name] if x)
 
 
 def qc_check(profile, job, resume_text, answers):

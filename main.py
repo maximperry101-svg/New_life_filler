@@ -69,6 +69,7 @@ class LetterRequest(BaseModel):
     company: str = Field(min_length=1, max_length=300)
     location: str = Field(default="", max_length=300)
     description: str = Field(default="", max_length=16000)
+    remote: bool = False
 
 
 class PacketRequest(LetterRequest):
@@ -81,6 +82,9 @@ def render(job, p):
     letter = forms.build_cover_letter(p, job)
     answers = forms.build_answers(p, job)
     copy = {}
+    line = forms.transport_line(p)
+    if line:
+        copy["Transportation and travel"] = line
     for label in ("First name", "Last name", "Email", "Phone", "City", "State", "Education"):
         status, value = forms.match_field(label, answers)
         if status == "matched":

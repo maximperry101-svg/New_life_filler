@@ -34,3 +34,18 @@ class Filler(unittest.TestCase):
             self.assertNotIn("sam@example.org", c.get("/health").text)
 
 if __name__=="__main__": unittest.main()
+
+class Mobility(unittest.TestCase):
+    @patch.dict(os.environ,NL_TRANSPORT_LINE="Reliable vehicle and valid driver’s license")
+    def test_transport_in_header(self):
+        p={"applicant":{"first_name":"Candidate","drivers_license":"valid"},"resume":{"skills":["Painting","Warehouse"]}}
+        packet=main.render({"title":"Retail Sales Stocker","company":"Example"},p)
+        self.assertIn("Reliable vehicle",packet["resume"].splitlines()[1])
+        self.assertIn("license",packet["letter"].splitlines()[0])
+        self.assertIn("stock",packet["copy"]["How my experience fits this job"])
+        answers=nl_forms.build_answers(p,{})
+        for field in ["Clean driving record?", "Valid driver license class", "CDL", "Auto insurance?", "Electrical license","Driver license number"]:
+            self.assertNotEqual(nl_forms.match_field(field,answers)[0],"matched")
+        self.assertEqual(nl_forms.match_field("Valid driver's license?",answers),("matched","Yes"))
+        p["applicant"]["transport_line"]=""
+        self.assertNotIn("Reliable vehicle",main.render({"title":"Painter","company":"Lodge"},p)["resume"])
