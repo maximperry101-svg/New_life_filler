@@ -217,3 +217,62 @@ def application_notes(profile, job):
         extras["Housing and work schedule"] = ("When could I start, how many hours a week should I expect and how long is the assignment? "
             "Is a room available on arrival and on days off, with meals included? Are any charges due before my first paycheck?")
     return extras, checks
+
+
+def answer_question(profile, job, question):
+    """Conservative copy helper for one actual form label, not blind autofill.
+
+    Unknown/sensitive/compound questions intentionally have no suggested value.
+    The caller may copy a matched answer only after reviewing it.
+    """
+    text = ' '.join(str(question or '').casefold().replace('’', "'").split()).strip(' ?*:')
+    def result(status, value=None):
+        return {'status': status, 'value': str(value) if value not in (None, '') else None}
+    if not text:
+        return result('unknown')
+    if SENSITIVE.search(text) or re.search(r'\b(age|years old|over 18|at least 18|work eligibility|work permit|citizenship|authorization|immigration)\b', text):
+        return result('sensitive')
+    if re.search(r'\b(and|or|previous|former|emergency|reference|supervisor|confirm|verify)\b|[/\n]', text):
+        return result('unknown')
+    a = profile.get('applicant') or {}
+    fields = [
+        (r'(?:legal )?(?:first|given) name', 'first_name'),
+        (r'(?:legal )?(?:last|family|sur)name|surname|last name|family name', 'last_name'),
+        (r'preferred name|nickname', 'preferred_name'),
+        (r'(?:your |primary |personal )?e-?mail(?: address)?', 'email'),
+        (r'(?:your |primary |mobile |cell |contact )?(?:phone|telephone|mobile|cell)(?: number)?', 'phone'),
+        (r'(?:current |your )?city', 'current_city'),
+        (r'(?:current |your )?state(?: of residence)?', 'current_state'),
+        (r'(?:current |your )?country(?: of residence)?', 'country'),
+        (r'(?:highest (?:level of )?)?education(?: level)?', 'education'),
+    ]
+    for pattern, key in fields:
+        if re.fullmatch(pattern, text):
+            value = a.get(key)
+            return result('matched', value) if isinstance(value, str) and value.strip() else result('unknown')
+    if re.fullmatch(r'(?:your |legal )?full name|name', text):
+        if a.get('first_name') and a.get('last_name'):
+            return result('matched', f"{a['first_name']} {a['last_name']}")
+    if re.fullmatch(r'(?:position|role|job title)(?: (?:applied for|desired))?|(?:what )?position (?:are you applying for|of interest)', text):
+        if job.get('title'):
+            return result('matched', job['title'])
+    if re.fullmatch(r"(?:do you (?:have|hold) (?:a )?)?valid driver'?s? licen[cs]e", text):
+        if str(a.get('drivers_license') or '').casefold() == 'valid':
+            return result('matched', 'Yes')
+    if re.fullmatch(r'(?:are you willing to |willing to )relocate', text):
+        # Do not treat a non-empty string such as "no" as a positive answer.
+        if a.get('relocation') is True or str(a.get('relocation')).casefold() in ('yes', 'willing'):
+            return result('matched', 'Yes')
+    if re.fullmatch(r'(?:do you have )?reliable transportation', text):
+        line = transport_line(profile)
+        if line:
+            return result('matched', line)
+    if re.fullmatch(r'(?:are you (?:available|willing) to work |can you work )?weekends', text) and a.get('weekends') == 'available':
+        return result('matched', 'Yes')
+    if re.fullmatch(r'(?:are you (?:available|willing) to work |can you work )?overtime', text) and a.get('overtime') == 'available':
+        return result('matched', 'Yes')
+    if re.fullmatch(r'why (?:are you interested in (?:this (?:job|position|role)|working here)|do you want (?:this job|to work here))', text):
+        value = fit_answer(profile, job)
+        if value:
+            return result('matched', value)
+    return result('unknown')
