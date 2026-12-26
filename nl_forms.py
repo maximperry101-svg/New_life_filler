@@ -186,3 +186,34 @@ def qc_check(profile, job, resume_text, answers):
     if "salary_period" in job and job.get("tier") == "reject":
         problems.append("Opportunity below score threshold")
     return problems
+
+
+def application_notes(profile, job):
+    """Private form suggestions, separate from the employer-facing letter."""
+    company = str(job.get("company") or "").strip().casefold()
+    title = str(job.get("title") or "").strip().casefold()
+    extras, checks = {}, []
+    fit = fit_answer(profile, job)
+    if company == "cascade lodge" and "guest services" in title:
+        checks.append("Choose Front Desk for Guest Services. Use the posted rate only if it suits you. Check availability and the two age questions before submitting.")
+        extras["First choice on this form"] = "Front Desk"
+        extras["Availability for review"] = "I can start as soon as we confirm the work schedule, employee housing and the time needed to drive to Lutsen."
+        if fit:
+            extras["Strongest attributes"] = "I notice details, organize work in the order it needs to happen and check the finished space before handing it over."
+            extras["Skill I want to improve"] = "I want to learn a hotel reservation system and get faster at handling check-ins while keeping each booking accurate."
+            extras["Why Cascade Lodge"] = ("I like that the job combines helping guests at the desk with making sure the rooms are ready. "
+                                            "I would use the care I learned working in finished homes to catch problems before a guest checks in.")
+        extras["Housing question"] = "Is a private room available on arrival, what does it cost per day, and what would I owe before the first paycheck?"
+    elif "lajitas golf resort" in company and title in ("hat maker", "facilities maintenance technician"):
+        checks.append("The application asks for a résumé and three professional references. Confirm the six-month commitment, screening requirements and move-in costs before agreeing.")
+        extras["Housing question"] = "Is an efficiency available by the start date? What deposit, furnishings and utility payments will I need before my first paycheck?"
+    elif company == "renosys" and "liner installer" in title:
+        checks.append("Open Travel Liner Installer on the company page. Its application button leads to Indeed. Confirm the wage and the first project date.")
+        extras["Travel and housing question"] = ("What is the starting hourly rate and first paid training date? "
+            "Do you pay the hotel directly from the first night, including training and days off? "
+            "Would I need a card hold, and where would I stay between projects?")
+    elif "aramark" in company and "caprock" in company:
+        checks.append("Check that the job site is Caprock in Mobeetie, Texas. Ask for the start date and room assignment in writing.")
+        extras["Housing and work schedule"] = ("When could I start, how many hours a week should I expect and how long is the assignment? "
+            "Is a room available on arrival and on days off, with meals included? Are any charges due before my first paycheck?")
+    return extras, checks

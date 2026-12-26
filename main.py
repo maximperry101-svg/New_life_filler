@@ -90,6 +90,8 @@ def render(job, p):
         if status == "matched":
             copy[label] = value
     copy["Position"] = job["title"]
+    extras, checks = forms.application_notes(p, job)
+    copy.update(extras)
     fit = forms.fit_answer(p, job)
     if fit:
         copy["How my experience fits this job"] = fit
@@ -107,7 +109,7 @@ def render(job, p):
     if not (p.get("resume") or {}).get("employment_history"):
         missing.append("work history")
     return {"letter": letter, "resume": resume, "copy": copy,
-            "review": missing + forms.qc_check(p, job, resume, []) +
+            "review": checks + missing + forms.qc_check(p, job, resume, []) +
                       ["Confirm exact dates, references, address and screening questions yourself."],
             "status": "draft", "ai_calls_used": 0}
 

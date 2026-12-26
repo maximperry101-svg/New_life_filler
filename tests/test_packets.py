@@ -49,3 +49,25 @@ class Mobility(unittest.TestCase):
         self.assertEqual(nl_forms.match_field("Valid driver's license?",answers),("matched","Yes"))
         p["applicant"]["transport_line"]=""
         self.assertNotIn("Reliable vehicle",main.render({"title":"Painter","company":"Lodge"},p)["resume"])
+
+class Forms(unittest.TestCase):
+    def test_lodge_form_uses_actual_choice_and_review(self):
+        p={"resume":{"skills":["Painting"]}}
+        job={"title":"Guest Services Attendant","company":"Cascade Lodge"}
+        packet=main.render(job,p)
+        self.assertEqual(packet["copy"]["First choice on this form"],"Front Desk")
+        self.assertIn("confirm",packet["copy"]["Availability for review"])
+        self.assertIn("reservation",packet["copy"]["Skill I want to improve"])
+        self.assertNotIn("age questions",packet["letter"])
+        self.assertNotIn("Strongest attributes",main.render(job,{})["copy"])
+        self.assertNotIn("First choice on this form",main.render({**job,"company":"Roadside Inn"},p)["copy"])
+
+    def test_instructions_do_not_go_to_employers(self):
+        for company,title,term in [("RenoSys","Travel Liner Installer","Indeed"),
+                                   ("Lajitas Golf Resort","Hat Maker","references"),
+                                   ("Aramark Nexus · Caprock","Housekeeper","room assignment")]:
+            packet=main.render({"title":title,"company":company},{"resume":{"skills":["Painting"]}})
+            self.assertIn(term," ".join(packet["review"]))
+            self.assertNotIn(term,packet["letter"])
+            self.assertEqual(packet["status"],"draft")
+            self.assertEqual(packet["ai_calls_used"],0)
